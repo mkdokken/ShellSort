@@ -282,11 +282,23 @@ def build():
             extra = (f' {" and ".join(fs(r["seq"]) for r in ruled)} {"were" if len(ruled) > 1 else "was"} certified with a '
                      f'DP that turns leading pair passes into penalties on a smaller state space; annealing alone had '
                      f'stalled at {s["W"]} for them.' if ruled else "")
+            late = [r for r in s["optimal"] if isinstance(r.get("certified"), str)
+                    and "layered one-byte DP" in r["certified"] and "front pair rules" not in r["certified"]]
+            if late:
+                nstream = sum("streamed to disk" in r["certified"] for r in late)
+                extra += (f' {", ".join(fs(r["seq"]) for r in late)} {"were" if len(late) > 1 else "was"} certified '
+                          f'afterwards by the same exact DP on a 64 GB machine'
+                          + (f' ({nstream} of them with the level being computed streamed to disk)' if nstream else '')
+                          + '.')
             extra += (f' {len(possible)} more sequences are ≥ {s["W"]}; targeted annealing never pushed them to {s["W"] + 1}, '
                       f'but the exact DP for them does not fit in this machine\'s memory. All have higher averages.'
                      if possible else
-                     f' The tie list is complete: the {len(killed)} candidates too large for the exact DP were each pushed above '
-                     f'{s["W"]} by an explicit input found by targeted annealing.' if killed else "")
+                     f' The tie list is complete'
+                     + (f': {"one" if len(killed) == 1 else len(killed)}{" other" if late else ""} '
+                        f'candidate{"s" if len(killed) > 1 else ""} too large for the exact DP '
+                        f'{"were each" if len(killed) > 1 else "was"} pushed above {s["W"]} by an explicit input found by '
+                        f'targeted annealing' if killed else '') + '.'
+                     if killed or late else "")
             beyond.append(f'<li><b>Beyond the original README, N = {s["N"]}.</b> W* = {s["W"]}{" (proved)" if proven else ""}, '
                           f'attained by {seqs}; the best by average is '
                           f'<span class="seq">{fs(s["optimal"][0]["seq"])}</span>.{extra}</li>')

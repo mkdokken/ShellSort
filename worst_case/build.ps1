@@ -17,3 +17,7 @@ foreach ($t in @('shellwc', 'seqsearch')) {
 & gcc @flags '-DLAY_CELL=uint16_t' '-DLAY_CELL_MAX=65535' (Join-Path $root 'src\shellwc.c') -o (Join-Path $root 'bin\shellwc16.exe') -lm
 if ($LASTEXITCODE -ne 0) { throw 'build failed: shellwc16' }
 Write-Host 'built bin\shellwc16.exe'
+# Layered DP without the 12 GB cap (for machines with more memory; set LAY_STREAM=<dir> to keep one level in RAM)
+& gcc @flags '-DLAYERED_MAX_BYTES=200e9' (Join-Path $root 'src\shellwc.c') -o (Join-Path $root 'bin\shellwc_big.exe') -lm
+if ($LASTEXITCODE -ne 0) { throw 'build failed: shellwc_big' }
+Write-Host 'built bin\shellwc_big.exe'

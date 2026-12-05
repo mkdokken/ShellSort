@@ -65,6 +65,37 @@ static inline int x2_moves_raw(const x2ctx_t *c, long long frank, const int *lr,
     return nm;
 }
 
+/* Streaming mode (opt-in: environment variable LAY_STREAM=<directory>).  The level being computed is
+   produced in chunks of at most LAY_STREAM_CHUNK cells, each written to <directory>/stream_L.bin as soon
+   as it is done; once the level is complete the previous level is freed and the new one read back.
+   Only one full level (plus one chunk) is then held in memory instead of two consecutive levels, at the
+   cost of writing and reading every level once.  The DP itself is unchanged. */
+#ifndef LAY_STREAM_CHUNK
+#define LAY_STREAM_CHUNK (1ULL << 31)
+#endif
+static const char *lay_stream_dir(void) {
+    const char *d = getenv("LAY_STREAM");
+    return (d && *d) ? d : NULL;
+}
+
+/* states held in memory at the peak: two levels, or (streaming) one level plus one chunk */
+static double lay_mem_states(double maxpair, double maxsingle) {
+    if (!lay_stream_dir()) return maxpair;
+    double ch = (double)LAY_STREAM_CHUNK < maxsingle ? (double)LAY_STREAM_CHUNK : maxsingle;
+    return maxsingle + ch;
+}
+
+/* rank (within level L) of the first state of work item u = (fr, ib); lsizeL for u = D*sizeB.
+   Non-decreasing in u: the level is laid out in work-item order. */
+static inline uint64_t lay_rstart(long long u, long long D, long long sizeB, const uint64_t *offL,
+                                  const uint8_t *levF, const uint64_t *offB, int L, int smax, uint64_t lsizeL) {
+    if (u >= D * sizeB) return lsizeL;
+    long long fr = u / sizeB, ib = u % sizeB;
+    int sm = L - levF[fr];
+    if (sm < 0 || sm > smax) return offL[fr];
+    return offL[fr] + offB[(size_t)sm * sizeB + ib];
+}
+
 /* Memory plan for a given kh: bytes needed by the layered DP (two f levels, per-F offset tables,
    F levels, offB table).  Level sizes come from a convolution (no enumeration).  -1 if unsupported. */
 static double lay_plan_bytes(const seq_t *s, int kh, double *maxpair_out) {
@@ -85,12 +116,14 @@ static double lay_plan_bytes(const seq_t *s, int kh, double *maxpair_out) {
         for (int t = 0; t < 128; t++) if (cc[t] > 0) for (int u = 0; u <= c->nfree[r]; u++) tmp[t + u] += cc[t];
         memcpy(cc, tmp, sizeof(double) * 130);
     }
-    double lsize[130] = {0}, maxpair = 0;
+    double lsize[130] = {0}, maxpair = 0, maxsingle = 0;
     for (int L = 0; L <= n; L++) for (int l = 0; l <= L && l < 70; l++) lsize[L] += cf[l] * cc[L - l];
     for (int L = 0; L < n; L++) if (lsize[L] + lsize[L + 1] > maxpair) maxpair = lsize[L] + lsize[L + 1];
+    for (int L = 0; L <= n; L++) if (lsize[L] > maxsingle) maxsingle = lsize[L];
     double D = (double)c->D;
-    double bytes = maxpair * sizeof(LAY_CELL) + D * 17 + 2e8;   /* f levels + offL/offL1/levF + tables & slack */
-    if (maxpair_out) *maxpair_out = maxpair;
+    double mem = lay_mem_states(maxpair, maxsingle);
+    double bytes = mem * sizeof(LAY_CELL) + D * 17 + 2e8;   /* f levels + offL/offL1/levF + tables & slack */
+    if (maxpair_out) *maxpair_out = mem;
     x2_free(c); free(c);
     return bytes;
 }
@@ -201,9 +234,22 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
         for (long long fr = 0; fr < D; fr++) { int sm = L - levF[fr]; if (sm >= 0 && sm <= smax) lsize[L] += bsize[sm]; }
     }
     for (int L = 0; L < n; L++) if (lsize[L] + lsize[L + 1] > maxpair) maxpair = lsize[L] + lsize[L + 1];
+    uint64_t maxsingle = 0;
+    for (int L = 0; L <= n; L++) if (lsize[L] > maxsingle) maxsingle = lsize[L];
     if (verbose) fprintf(stderr, "layered: kh=%d D=%lld sizeA=%lld sizeB=%lld smax=%d max two-level states=%llu (%.2f GB)\n",
                          kh, D, sizeA, sizeB, smax, (unsigned long long)maxpair, maxpair * 2.0 / 1e9);
-    if ((long long)maxpair > maxmem_states) { if (verbose) fprintf(stderr, "exceeds memory cap\n"); return -1; }
+    const char *sdir = lay_stream_dir();
+    uint64_t chunk = LAY_STREAM_CHUNK < maxsingle ? LAY_STREAM_CHUNK : maxsingle;
+    if (chunk < (uint64_t)sizeA) chunk = (uint64_t)sizeA;   /* one work item always fits a chunk */
+    uint64_t memstates = sdir ? maxsingle + chunk : maxpair;
+    if (sdir && verbose) fprintf(stderr, "layered: streaming levels through %s: max level %llu states + chunk %llu (%.2f GB of cells)\n",
+                                 sdir, (unsigned long long)maxsingle, (unsigned long long)chunk, memstates * (double)sizeof(LAY_CELL) / 1e9);
+    if ((long long)memstates > maxmem_states) { if (verbose) fprintf(stderr, "exceeds memory cap\n"); return -1; }
+    LAY_CELL *sbuf = NULL;
+    if (sdir) {
+        sbuf = (LAY_CELL *)malloc(sizeof(LAY_CELL) * chunk);
+        if (!sbuf) { fprintf(stderr, "alloc failed (stream chunk)\n"); return -1; }
+    }
     /* One LAY_CELL per state: f is stored relative to a provable per-level floor.  At level L, n-L values
        remain; in every pass whose cost is in f (the decoupled pass and all later ones) at most h of them
        can sit on a chain head, the others cost >= 1, so f >= floor(L) = sum_j max(0, n-L-h_j).
@@ -222,46 +268,101 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
     /* offsets for level n */
     { uint64_t acc = 0; for (long long fr = 0; fr < D; fr++) { offL1[fr] = acc; int sm = n - levF[fr]; if (sm >= 0 && sm <= smax) acc += bsize[sm]; } }
     double t0 = omp_get_wtime();
+    char sname[1024];
+    double tio = 0;
     for (int L = n - 1; L >= 0; L--) {
         uint64_t acc = 0;
         for (long long fr = 0; fr < D; fr++) { offL[fr] = acc; int sm = L - levF[fr]; if (sm >= 0 && sm <= smax) acc += bsize[sm]; }
-        LAY_CELL *fL = (LAY_CELL *)malloc(sizeof(LAY_CELL) * (lsize[L] + 1));
-        if (!fL) { fprintf(stderr, "alloc failed level %d\n", L); return -1; }
+        LAY_CELL *fL = NULL;
+        FILE *fs = NULL;
+        if (!sdir) {
+            fL = (LAY_CELL *)malloc(sizeof(LAY_CELL) * (lsize[L] + 1));
+            if (!fL) { fprintf(stderr, "alloc failed level %d\n", L); return -1; }
+        } else {
+            snprintf(sname, sizeof sname, "%s/stream_%d.bin", sdir, L);
+            fs = fopen(sname, "wb");
+            if (!fs) { fprintf(stderr, "cannot write %s\n", sname); return -1; }
+        }
         const int fl1 = flo[L + 1], fl0 = flo[L];
         long long work = D * sizeB;
-        #pragma omp parallel for schedule(dynamic, 64)
-        for (long long u = 0; u < work; u++) {
-            long long fr = u / sizeB, ib = u % sizeB;
-            int sm = L - levF[fr];
-            if (sm < 0 || sm > smax) continue;
-            int ta = sm - sumB[ib];
-            if (ta < 0 || ta > maxA) continue;
-            int lr[X2_MAXCOMP], cp[64];
-            lmove_t mv[160];
-            uint64_t F = x2_decodeF(c, fr, lr);
-            { long long t = ib; for (int r = a; r < nch; r++) { cp[r] = (int)(t % (c->nfree[r] + 1)); t /= (c->nfree[r] + 1); } }
-            uint64_t base = offL[fr] + offB[(size_t)sm * sizeB + ib];
-            for (long long q = startA[ta]; q < startA[ta + 1]; q++) {
-                long long ia = listA[q];
-                { long long t = ia; for (int r = 0; r < a; r++) { cp[r] = (int)(t % (c->nfree[r] + 1)); t /= (c->nfree[r] + 1); } }
-                int nm = x2_moves_raw(c, fr, lr, F, cp, mv);
-                int best = 0;
-                for (int i = 0; i < nm; i++) {
-                    uint64_t rk;
-                    if (mv[i].type == 0) {
-                        int r = mv[i].r;
-                        if (r < a) rk = offL1[fr] + offB[(size_t)(sm + 1) * sizeB + ib] + posA[ia + RA[r]];
-                        else rk = offL1[fr] + offB[(size_t)(sm + 1) * sizeB + ib + RB[r - a]] + posA[ia];
-                    } else {
-                        rk = offL1[mv[i].nfr] + offB[(size_t)sm * sizeB + ib] + posA[ia];
-                    }
-                    int v = mv[i].cost + fL1[rk] + fl1;
-                    if (v > best) best = v;
+        for (long long u0 = 0; u0 < work; ) {
+            long long u1 = work;
+            uint64_t r0 = 0;
+            LAY_CELL *out = fL;
+            if (sdir) {   /* largest u1 whose output [rstart(u0), rstart(u1)) fits one chunk */
+                r0 = lay_rstart(u0, D, sizeB, offL, levF, offB, L, smax, lsize[L]);
+                long long lo = u0 + 1, hi = work;
+                while (lo < hi) {
+                    long long mid = lo + (hi - lo + 1) / 2;
+                    if (lay_rstart(mid, D, sizeB, offL, levF, offB, L, smax, lsize[L]) - r0 <= chunk) lo = mid; else hi = mid - 1;
                 }
-                int d = best - fl0;
-                if (d < 0 || d > LAY_CELL_MAX) { overflow = 1; d = d < 0 ? 0 : LAY_CELL_MAX; }
-                fL[base + posA[ia]] = (LAY_CELL)d;
+                u1 = lo;
+                if (lay_rstart(u1, D, sizeB, offL, levF, offB, L, smax, lsize[L]) - r0 > chunk) {
+                    fprintf(stderr, "stream: work item larger than a chunk at level %d\n", L); return -1;
+                }
+                out = sbuf;
             }
+            #pragma omp parallel for schedule(dynamic, 64)
+            for (long long u = u0; u < u1; u++) {
+                long long fr = u / sizeB, ib = u % sizeB;
+                int sm = L - levF[fr];
+                if (sm < 0 || sm > smax) continue;
+                int ta = sm - sumB[ib];
+                if (ta < 0 || ta > maxA) continue;
+                int lr[X2_MAXCOMP], cp[64];
+                lmove_t mv[160];
+                uint64_t F = x2_decodeF(c, fr, lr);
+                { long long t = ib; for (int r = a; r < nch; r++) { cp[r] = (int)(t % (c->nfree[r] + 1)); t /= (c->nfree[r] + 1); } }
+                uint64_t base = offL[fr] + offB[(size_t)sm * sizeB + ib];
+                for (long long q = startA[ta]; q < startA[ta + 1]; q++) {
+                    long long ia = listA[q];
+                    { long long t = ia; for (int r = 0; r < a; r++) { cp[r] = (int)(t % (c->nfree[r] + 1)); t /= (c->nfree[r] + 1); } }
+                    int nm = x2_moves_raw(c, fr, lr, F, cp, mv);
+                    int best = 0;
+                    for (int i = 0; i < nm; i++) {
+                        uint64_t rk;
+                        if (mv[i].type == 0) {
+                            int r = mv[i].r;
+                            if (r < a) rk = offL1[fr] + offB[(size_t)(sm + 1) * sizeB + ib] + posA[ia + RA[r]];
+                            else rk = offL1[fr] + offB[(size_t)(sm + 1) * sizeB + ib + RB[r - a]] + posA[ia];
+                        } else {
+                            rk = offL1[mv[i].nfr] + offB[(size_t)sm * sizeB + ib] + posA[ia];
+                        }
+                        int v = mv[i].cost + fL1[rk] + fl1;
+                        if (v > best) best = v;
+                    }
+                    int d = best - fl0;
+                    if (d < 0 || d > LAY_CELL_MAX) { overflow = 1; d = d < 0 ? 0 : LAY_CELL_MAX; }
+                    out[base + posA[ia] - r0] = (LAY_CELL)d;
+                }
+            }
+            if (sdir) {   /* append the finished chunk to the level file */
+                double tw = omp_get_wtime();
+                uint64_t m = lay_rstart(u1, D, sizeB, offL, levF, offB, L, smax, lsize[L]) - r0;
+                for (uint64_t off = 0, ch = 1ULL << 27; off < m; off += ch) {
+                    uint64_t k = m - off < ch ? m - off : ch;
+                    if (fwrite(sbuf + off, sizeof(LAY_CELL), k, fs) != k) { fprintf(stderr, "stream write failed at level %d\n", L); return -1; }
+                }
+                tio += omp_get_wtime() - tw;
+            }
+            u0 = u1;
+        }
+        if (sdir) {   /* level complete: drop level L+1, read level L back */
+            double tr = omp_get_wtime();
+            if (fclose(fs) != 0) { fprintf(stderr, "stream close failed at level %d\n", L); return -1; }
+            free(fL1); fL1 = NULL;
+            fL = (LAY_CELL *)malloc(sizeof(LAY_CELL) * (lsize[L] + 1));
+            if (!fL) { fprintf(stderr, "alloc failed level %d\n", L); return -1; }
+            fs = fopen(sname, "rb");
+            if (!fs) { fprintf(stderr, "cannot read %s\n", sname); return -1; }
+            for (uint64_t off = 0, ch = 1ULL << 27; off < lsize[L]; off += ch) {
+                uint64_t k = lsize[L] - off < ch ? lsize[L] - off : ch;
+                if (fread(fL + off, sizeof(LAY_CELL), k, fs) != k) { fprintf(stderr, "stream read failed at level %d\n", L); return -1; }
+            }
+            { LAY_CELL extra; if (fread(&extra, sizeof(LAY_CELL), 1, fs) != 0) { fprintf(stderr, "stream file too long at level %d\n", L); return -1; } }
+            fclose(fs);
+            remove(sname);
+            tio += omp_get_wtime() - tr;
         }
         if (dumpdir) {
             snprintf(fname, sizeof fname, "%s/lev_%d.bin", dumpdir, L);
@@ -277,14 +378,18 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
         }
         free(fL1); fL1 = fL;
         uint64_t *tmp = offL1; offL1 = offL; offL = tmp;
-        if (verbose) fprintf(stderr, "  level %2d: %12llu states  t=%.1fs\n", L, (unsigned long long)lsize[L], omp_get_wtime() - t0);
+        if (verbose) {
+            if (sdir) fprintf(stderr, "  level %2d: %12llu states  t=%.1fs  (disk i/o so far %.1fs)\n", L, (unsigned long long)lsize[L], omp_get_wtime() - t0, tio);
+            else fprintf(stderr, "  level %2d: %12llu states  t=%.1fs\n", L, (unsigned long long)lsize[L], omp_get_wtime() - t0);
+        }
         if (overflow) {
             fprintf(stderr, "layered: residual outside 0..%d at level %d -> aborted\n", LAY_CELL_MAX, L);
-            free(fL1); free(offL); free(offL1); free(levF); free(offB); free(sumB); free(listA); free(posA); free(sumA);
+            free(fL1); free(offL); free(offL1); free(levF); free(offB); free(sumB); free(listA); free(posA); free(sumA); free(sbuf);
             x2_free(c); free(c);
             return -2;
         }
     }
+    free(sbuf); sbuf = NULL;
     long long W = fL1[0] + flo[0];
     for (int i = 0; i < kh; i++) W += n - s->g[i];
     if (dumpdir && perm_out) {

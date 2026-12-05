@@ -114,6 +114,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       <li><b>16 ≤ N ≤ 37:</b> the core {1,4,7,9}, optimal at 19 of these 22 sizes. After the 9-, 7- and 4-passes only six distances {1,2,3,5,6,10} can still be inverted, so insertion sort finishes with about three comparisons per element. A single gap h ≥ N/2 is added when its fixed cost N − h is smaller than what it saves.</li>
       <li><b>38 ≤ N ≤ 42:</b> a transition in which both cores appear among the optima.</li>
       <li><b>43 ≤ N ≤ 45:</b> the core {1,4,9,11} with 21. The {4,7,9} core keeps the last pass cheaper, but its decoupled 9-pass grows too expensive; the bare {4,9,11} core overtakes it at N ≈ 40.</li>
+      <li><b>N = 46:</b> both cores tie again. {1,4,7,9,26}, {1,4,7,9,26,41} and {1,4,7,9,26,45} reach the same optimum, 394, as the four {1,4,9,11,21,…} sequences.</li>
     </ul>
     <div class="cols">
       <div>

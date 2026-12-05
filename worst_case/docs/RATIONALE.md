@@ -1,6 +1,6 @@
 # Why these sequences are optimal: structure of worst-case-optimal gap sequences
 
-The certified results (N = 6 … 45) show three regimes. The explanations below are backed by exact
+The certified results (N = 6 … 46) show three regimes. The explanations below are backed by exact
 computations (per-pass anatomy of the certified worst-case inputs, `results/anatomy.md`; exact core
 comparisons, `results/core_crossover.txt`).
 
@@ -41,12 +41,16 @@ and {1,3,7,8,21}.
   positive: at N = 25, 27, 30, 33, 34, 35, 37 (gaps 24, 26, 29, 32, 33, 33, 35), and two of them
   ({19, 34}) at N = 36.
 
-## 4. Transition 38 ≤ N ≤ 42, then the {1,4,9,11} core (43 ≤ N ≤ 45)
+## 4. Transition 38 ≤ N ≤ 42, then the {1,4,9,11} core (43 ≤ N ≤ 45), both again at N = 46
 
 Between N = 38 and 42 both cores appear among the optima: {1,4,9,11,21,35} and {1,4,7,9,19} tie at 38,
 {1,4,9,11,21,38} wins at 39, {1,4,7,9,28} at 40, and at 41 and 42 sequences of both families tie
-({1,4,7,9,28,40} / {1,4,9,11,21}, {1,4,9,11} / {1,4,7,9,28,41}). From N = 43 on only {1,4,9,11,21,…}
-is optimal. Exact worst cases of the bare cores (no extra gaps):
+({1,4,7,9,28,40} / {1,4,9,11,21}, {1,4,9,11} / {1,4,7,9,28,41}). At N = 43–45 only {1,4,9,11,21,…}
+is optimal. At N = 46 the two families tie again: {1,4,7,9,26}, {1,4,7,9,26,41} and {1,4,7,9,26,45} cost
+394, the same as {1,4,9,11,21}, {1,4,9,11,21,44}, {1,4,9,11,21,45} and {1,4,9,11,21,44,45}, and
+{1,4,9,11,21} keeps the lowest average (277.86 against 277.97 for {1,4,7,9,26}, the sequence that is optimal
+at N = 27). Its extra gap 26 = 2·4 + 2·9 lies inside ⟨4,7,9⟩, as 21 lies inside ⟨4,9⟩ (below).
+Exact worst cases of the bare cores (no extra gaps):
 
 | N | {1,4,7,9} | {1,4,9,11} |
 |---|---|---|

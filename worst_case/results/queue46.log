@@ -1,0 +1,9 @@
+2026-12-04 22:33:39 waiting for pid 11272
+2026-12-04 23:32:40 pid 11272 finished
+2026-12-04 23:32:40 waiting for the streaming validation (C:\Users\mkdok\AppData\Local\Temp\claude\s\827025243847\scratchpad\stream_test_rules.log)
+2026-12-04 23:32:40 streaming validation passed
+2026-12-04 23:32:40 start {1,4,7,9,26,41}
+2026-12-05 01:03:50 end {1,4,7,9,26,41} exit=0 : N=46 seq={1,4,7,9,26,41} lay_worst=394 time=5469.81s
+2026-12-05 01:03:50 start {1,4,7,9,26,45}
+2026-12-05 05:47:43 end {1,4,7,9,26,45} exit=0 : N=46 seq={1,4,7,9,26,45} lay_worst=394 time=17032.47s
+2026-12-05 05:47:43 queue done

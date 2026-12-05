@@ -1,6 +1,7 @@
 """Independent re-simulation (pure Python, no C code) of every stored witness input.
 
-Checks: summary.json (exact optima: the stored input must reach the certified W),
+Checks: summary.json (exact optima: the stored input must reach the certified W; tables above the optimum and
+unresolved ones: a lower bound must be reached exactly by its stored input, an exact value must not be exceeded),
 transfer*.json and strong.json (large-N lower bounds: the stored input must reach the reported value),
 avgopt.json (README average-optimal sequences: the stored input must reach the reported worst case).
 Also verifies the two headline counter-examples quoted in the report.
@@ -41,6 +42,17 @@ def main():
                     short += 1
                 else:
                     ok += 1
+            for lst in ("certified_above", "unresolved"):
+                for r in s.get(lst, []):
+                    if not r.get("worst_input"):
+                        continue
+                    c = comparisons(r["worst_input"], r["seq"])
+                    if c > r["W"] or (c < r["W"] and not r.get("exact")):
+                        bad += 1; print("MISMATCH", k, lst, r["seq"], c, r["W"])
+                    elif c < r["W"]:
+                        short += 1
+                    else:
+                        ok += 1
     for name in ("transfer.json", "transfer_div.json"):
         p = os.path.join(RES, name)
         if not os.path.exists(p):

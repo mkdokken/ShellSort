@@ -73,12 +73,20 @@ The reconstructed input is rearranged chain by chain as described and re-simulat
     each pass unless it lands on one of that pass's h chain heads, so `f ≥ floor(L) = Σ_j max(0, N−L−h_j)`.
     The DP stores `f − floor(L)` in a byte; an out-of-range residual aborts the run (never occurred).
   - **Memory-aware decomposition.** The number of absorbed pair passes is chosen to minimise *total*
-    bytes (both levels plus the per-F offset tables, sized by convolution), with a hard 12 GB cap.
+    bytes (both levels plus the per-F offset tables, sized by convolution), with a hard cap (12 GB by
+    default; `-DLAYERED_MAX_BYTES` changes it, `bin/shellwc_big.exe` is built with 200 GB).
     E.g. {1,4,9,11,21} at N = 45 (2.48·10¹⁰ states) runs in 5.1 GB / 11 min on 24 threads.
   - **Input reconstruction.** Optionally every level is written to disk; a forward walk then picks, at
     each level, a move with `cost + f(successor) = f(current)`, yielding an attaining input
     (`scripts/reconstruct.py`). Levels are written in 128M-cell chunks, because a single msvcrt `fwrite`
     of more than 4 GiB slows to about 1 MB/s.
+  - **Streaming (optional, `LAY_STREAM=<dir>`).** States of a level are laid out in work-item order
+    (F, idx_B), so the level being computed can be produced in rank-contiguous chunks of at most 2³¹ cells,
+    each appended to a file as soon as it is done. When the level is complete the previous level is freed
+    and the new one read back. Peak memory is then one level plus one chunk instead of two levels, at the
+    cost of writing and reading every level once; the DP, the choice of kh and the floors are unchanged.
+    {1,4,7,9,26,45} at N = 46 drops from 60.7 to 33.1 GB, and its 3.0·10¹¹ states cost 349 s of disk
+    I/O in a 4.7 h run.
   - **16-bit cells.** Sequences with few passes and a heavy final pass can exceed the one-byte residual
     (detected; the run aborts). E.g. {1,4,9,33} at N = 45, the README's average-optimal sequence.
     `bin/shellwc16.exe` (built with `-DLAY_CELL=uint16_t`) stores two bytes per state; that instance
@@ -99,6 +107,10 @@ When that lattice is too large (top gap near N), the average is estimated from 2
   value in 214 of them), each with a re-simulated attaining input (`scripts/test_rules.py`). At full
   size they reproduce two values certified by the general layered DP: {1,4,9,11,21,45} = 394 at N = 46
   (11 min instead of 23) and {1,4,9,11,21,44} = 380 at N = 45 (8.5 min instead of 27).
+* Streamed layered DP = two-level layered DP on 11 general cases (N = 20–36, kh = 0, 1, 2 chosen or forced)
+  and 3 front-pair-rules cases (N = 30–36, also = the general DP on the full sequence), each with 4,096-cell
+  chunks (hundreds of chunk boundaries per level) and with 2³¹-cell chunks; all values identical, and inputs
+  reconstructed from streamed levels re-simulate to the DP value.
 * Every certified optimum has a stored attaining input, re-simulated independently in pure Python
   (`scripts/verify.py`; zero contradictions over all stored witnesses).
 * Exact averages = full enumeration for N ≤ 10.
@@ -114,15 +126,22 @@ Machine: Ryzen 9 7845HX, 12 cores / 24 threads, 31 GB RAM.
   the front pair rules (§1.3), each on the 3.3·10¹⁰ states of {1,4,9,11,21} in 6.6 GB and 11–12 min, with
   re-simulated attaining inputs. The same rules reproduce {1,4,9,11,21,45} = 394 (control). The other
   three, {1,4,7,9,26}, {1,4,7,9,26,41} and {1,4,7,9,26,45}, are not of the rules form; they need 45–61 GB
-  and stay open. Targeted Luby-restart annealing (6,120 restarts each, 32 min for all five) never pushed
-  any of the five above 394, so annealing alone could not have separated them.
-* **N = 45, the largest size with a complete tie list:** 1.6 h wall-clock (about 19 core-hours), peak 8.6 GB.
+  with two levels in memory. Targeted Luby-restart annealing (6,120 restarts each, 32 min for all five)
+  never pushed any of the five above 394, so annealing alone could not have separated them.
+* **The last three N = 46 ties** were certified afterwards on a second machine (Core i9-9900, 8 cores /
+  16 threads, 64 GB RAM) with the general layered DP and no 12 GB cap (§1.4), 9.9 h in all:
+  {1,4,7,9,26} at kh = 0 (2.2·10¹¹ states, 45.3 GB, 3.7 h); {1,4,7,9,26,41} at kh = 2 (1.2·10¹¹ states
+  over 1.9·10⁹ F-sets, streamed: 47.6 GB instead of 57.4, 1.5 h); {1,4,7,9,26,45} at kh = 1 (3.0·10¹¹ states,
+  streamed: 33.1 GB instead of 60.7, 4.7 h). All three are exactly 394, attained by the stored annealing
+  inputs, so N = 46 has seven optimal tables and its tie list is complete.
+* **N = 45:** 1.6 h wall-clock (about 19 core-hours), peak 8.6 GB.
   The driver run took 4,102 s: two branch-and-bound rounds (final round 17 min, 2.9M nodes, 445K sequences
   excluded by inputs) plus the DPs for {1,4,9,11,21} (2.5·10¹⁰ states, 5.1 GB, 11 min) and {1,4,9,11,43}
   (2.3·10⁸ states, 32 s). Then {1,4,9,11,21,44} was certified as the second tie (4.2·10¹⁰ states, 8.6 GB,
   27 min), and {1,4,9,11,21,43,44} was excluded by an input of cost 382.
-* **Throughput:** 5.9–6.7·10⁻⁷ thread-seconds per state (three layered runs at N = 45–46). Peak RAM is
-  about 1 byte per state of the two largest adjacent levels, 15–20% of all states.
+* **Throughput:** 5.9–6.7·10⁻⁷ thread-seconds per state (three layered runs at N = 45–46; 7.1–9.6·10⁻⁷ on
+  the i9-9900's 16 hardware threads for the last three ties). Peak RAM is about 1 byte per state of the two
+  largest adjacent levels, 15–20% of all states (about half that when streamed).
 * **N = 64, same method** (state counts and RAM from the planner, `shellwc size` / `lay`):
 
   | sequence | states | peak RAM | thread-hours |

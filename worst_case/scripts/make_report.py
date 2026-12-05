@@ -34,8 +34,12 @@ def exact_rows(summ):
             proven = all(r["W"] >= s["W"] for r in s.get("unresolved", []))
             killed = [r["seq"] for r in s.get("certified_above", []) if r.get("killed")]
             ruled = [r["seq"] for r in s["optimal"] if "front pair rules" in str(r.get("certified", ""))]
+            # ties certified after the search by the general layered DP with a larger memory budget (manual_cert.py)
+            late = [r for r in s["optimal"] if isinstance(r.get("certified"), str)
+                    and "layered one-byte DP" in r["certified"] and "front pair rules" not in r["certified"]]
             stats.setdefault("beyond", []).append((n, s["W"], [r["seq"] for r in s["optimal"]], proven, possible,
-                                                   s["optimal"][0]["avg"], s["optimal"][0].get("avg_kind"), killed, ruled))
+                                                   s["optimal"][0]["avg"], s["optimal"][0].get("avg_kind"), killed, ruled,
+                                                   late))
         b = s["optimal"][0]
         rd = README_WORST.get(n)
         oset = {tuple(r["seq"]) for r in s["optimal"]}
@@ -333,14 +337,24 @@ def main():
     A(f"* **Certified.** Every optimum (and every tie) is proved by exact dynamic programming over threshold sets; "
       f"the original README's values for N ≤ 45 were then only believed exact (hill-climbing lower bounds). "
       f"{stats['certified']} of {stats['total']} sizes are fully certified (no unresolved candidate).")
-    for n, W, opt, proven, possible, bavg, akind, killed, ruled in stats.get("beyond", []):
+    for n, W, opt, proven, possible, bavg, akind, killed, ruled, late in stats.get("beyond", []):
         tail = ""
         if ruled:
             tail += (f" {' and '.join(fs(t) for t in ruled)} {'were' if len(ruled) > 1 else 'was'} certified with front pair "
                      f"rules (METHODS §1.3), a DP on the state space of the sequence without its leading pair passes; "
                      f"targeted annealing alone had stalled at {W} for them.")
+        if late:
+            streamed = [r for r in late if "streamed to disk" in r["certified"]]
+            names = [fs(r["seq"]) for r in late]
+            tail += (f" {', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else names[0]} "
+                     f"{'were' if len(late) > 1 else 'was'} certified afterwards by the general layered DP with more memory "
+                     f"than the search machine's 31 GB (on a 64 GB machine"
+                     + (f"; {len(streamed)} of them with the level being computed streamed to disk" if streamed else "")
+                     + ", METHODS §1.4 and §1.7), each with a re-simulated input attaining "
+                     + f"{W}.")
         if killed:
-            tail += (f" {len(killed)} candidate{'s' if len(killed) > 1 else ''} too large for the exact DP here ("
+            tail += (f" {len(killed)}{' other' if late else ''} candidate{'s' if len(killed) > 1 else ''} too large for "
+                     f"the exact DP here ("
                      + ", ".join(fs(t) for t in killed) + f") {'were' if len(killed) > 1 else 'was'} excluded by inputs "
                      f"costing more than {W}, found by targeted annealing and re-simulated.")
         if possible:
@@ -353,8 +367,8 @@ def main():
                      + f", but they could not be checked for equality (the exact DP needs more than this machine's "
                        f"31 GB); all have higher averages, so the choice is unaffected. N = 45 is therefore the largest "
                        f"size with a complete, certified tie list.")
-        elif killed:
-            tail += f" The tie list is therefore complete."
+        elif killed or late:
+            tail += f" The tie list is therefore complete: N = {n} is the largest size with a complete, certified tie list."
         A(f"* **Beyond the original README (N = {n}).** W*({n}) = {W} {'(proved)' if proven else '(upper bound)'}, attained by "
           + ", ".join(fs(t) for t in opt) + f"; best by average: {fs(opt[0])} ("
           + (f"{bavg:.2f}, sampled" if akind == "sampled" else f"{bavg:.3f}, exact") + ")." + tail)
@@ -400,7 +414,8 @@ def main():
     A(f"## 1. Exact optima for N = 6 … {last}")
     A("")
     A("W* = min over gap sets of max over all N! inputs of the number of comparisons (convention: every evaluation of "
-      "`a[j-h] > t` in gapped insertion sort; gaps ≥ N are no-ops). † = some tie candidate could not be certified (see notes).")
+      "`a[j-h] > t` in gapped insertion sort; gaps ≥ N are no-ops)."
+      + (" † = some tie candidate could not be certified (see notes)." if any(" †" in r for r in rows) else ""))
     A("")
     P.extend(rows)
     A("")
@@ -413,7 +428,8 @@ def main():
     A("## 2. Large N (certified lower bounds)")
     A("")
     A("Exact DP needs 10¹³–10¹⁷ states per sequence at N = 64 (1.5 TB to ≈ 14 PB of memory, against 11 GB and 2.3 h "
-      "for all of N = 46; METHODS §1.7), so here every value is attained by a concrete input (re-simulated); a "
+      "for the N = 46 search and at most 48 GB and 4.7 h for any one of its certifications; METHODS §1.7), so here "
+      "every value is attained by a concrete input (re-simulated); a "
       "sequence's true worst case can only be higher. The search is a prefix-transfer beam (complete candidate sequences = "
       "this work's best sequences from the previous size, truncated by ≤ 2 gaps, plus up to 3 jointly chosen new gaps; "
       "gaps ≤ N/2 for N ≥ 91 as in the README; a second, diversified chain starts from the whole {1,4,9,·,·,·}, "
@@ -508,7 +524,9 @@ def main():
       "The decoupled top pass of {4,7,9} (cost Σ m(m−1)/2 over 9-chains) grows "
       "too fast; the bare {4,9,11} core overtakes it from N ≈ 40 (exact: 382 vs 393 at N = 45). 21 = 3·4 + 9 lies inside ⟨4,9⟩, so it does "
       "not help the final pass; it pays in the 4-pass, where distances 21, 32 = 11 + 21 and 42 become pre-sorted "
-      "(potentially inverted chain pairs 191 → 178 at N = 45).")
+      "(potentially inverted chain pairs 191 → 178 at N = 45). **N = 46: both cores tie again**: {1,4,7,9,26}, "
+      "{1,4,7,9,26,41} and {1,4,7,9,26,45} reach the same 394 as the four {1,4,9,11,21,…} optima (26 = 2·4 + 2·9 "
+      "lies inside ⟨4,7,9⟩).")
     A("* **Gaps interact sharply.** At N = 36, moving the gap 19 of the optimum {1,4,7,9,19,34} by ±1 costs +10 / +13 "
       "comparisons, while deleting it costs +2. Single-gap local search sees a landscape of isolated spikes; the method "
       "therefore only ever evaluates complete sequences and prunes whole families.")
