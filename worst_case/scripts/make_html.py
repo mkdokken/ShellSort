@@ -284,7 +284,10 @@ def build():
                      f'stalled at {s["W"]} for them.' if ruled else "")
             late = [r for r in s["optimal"] if isinstance(r.get("certified"), str)
                     and "layered one-byte DP" in r["certified"] and "front pair rules" not in r["certified"]]
-            if late:
+            if late and s["N"] >= 47:     # search and certification both on the 64 GB machine
+                extra += (f' {", ".join(fs(r["seq"]) for r in late)} {"were" if len(late) > 1 else "was"} certified by '
+                          f'the same exact DP on a 64 GB machine, with the level being computed streamed to disk.')
+            elif late:
                 nstream = sum("streamed to disk" in r["certified"] for r in late)
                 extra += (f' {", ".join(fs(r["seq"]) for r in late)} {"were" if len(late) > 1 else "was"} certified '
                           f'afterwards by the same exact DP on a 64 GB machine'

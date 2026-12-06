@@ -1,5 +1,5 @@
 """Worst case of the README's average-case-optimal sequences (README_AVGSEQ_WORST, plus USER_AVGSEQ supplied by
-the README author for N = 46): exact where the DP fits (N <= 46: dp2p, or the layered DP with one-byte or 16-bit
+the README author for N = 46, 47 and 512): exact where the DP fits (N <= 47: dp2p, or the layered DP with one-byte or 16-bit
 cells and disk-backed input reconstruction), otherwise the best input found by Luby-restart annealing (a lower
 bound).  Every value is backed by an input re-simulated here.  Results: results/avgopt.json.
 

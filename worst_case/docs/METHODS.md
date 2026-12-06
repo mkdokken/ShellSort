@@ -87,6 +87,13 @@ The reconstructed input is rearranged chain by chain as described and re-simulat
     cost of writing and reading every level once; the DP, the choice of kh and the floors are unchanged.
     {1,4,7,9,26,45} at N = 46 drops from 60.7 to 33.1 GB, and its 3.0·10¹¹ states cost 349 s of disk
     I/O in a 4.7 h run.
+  - **Compact F-set offsets** (`layoff_t` in `src/layered.h`). A state's rank is offL[F] + offB + posA, and the
+    offsets of the current and the next level used to be stored for every F-set: 16 bytes per F-set plus its
+    one-byte level, which dominates once absorbed pair passes create billions of F-sets. When D > 2²⁷
+    (`LAY_COMPACT=0/1` forces either form), only every 32nd offset is stored and a lookup adds the block sizes
+    of the up to 31 preceding F-sets from their one-byte levels: 1.5 instead of 17 bytes per F-set. The DP and
+    every rank are unchanged. {1,4,7,9,26,46} at N = 47 (kh = 2, D = 9.3·10⁹) needs 14 GB of offsets instead
+    of 158, so with streaming the whole run fits in 46 GB; {1,4,7,9,26,42} drops from 148 to 29 GB streamed.
   - **16-bit cells.** Sequences with few passes and a heavy final pass can exceed the one-byte residual
     (detected; the run aborts). E.g. {1,4,9,33} at N = 45, the README's average-optimal sequence.
     `bin/shellwc16.exe` (built with `-DLAY_CELL=uint16_t`) stores two bytes per state; that instance
@@ -111,11 +118,14 @@ When that lattice is too large (top gap near N), the average is estimated from 2
   and 3 front-pair-rules cases (N = 30–36, also = the general DP on the full sequence), each with 4,096-cell
   chunks (hundreds of chunk boundaries per level) and with 2³¹-cell chunks; all values identical, and inputs
   reconstructed from streamed levels re-simulate to the DP value.
+* Compact F-set offsets = full offsets = the previous build of the layered DP on 24 (sequence, kh) cases from 11
+  sequences (N = 20–36, every allowed kh), compact forced with and without streaming; all values identical,
+  equal to DP2 where DP2 ran (22 of 24), and inputs reconstructed from compact runs re-simulate to the DP value.
 * Every certified optimum has a stored attaining input, re-simulated independently in pure Python
   (`scripts/verify.py`; zero contradictions over all stored witnesses).
 * Exact averages = full enumeration for N ≤ 10.
 
-### 1.7 Cost at N = 46 and extrapolation to N = 64
+### 1.7 Cost at N = 46–47 and extrapolation to N = 64
 Machine: Ryzen 9 7845HX, 12 cores / 24 threads, 31 GB RAM.
 * **N = 46 as run:** 2.3 h wall-clock (8,309 s, about 28 core-hours) for the complete run: two
   branch-and-bound rounds over all gap sets plus the certification DPs. The final round took 31 min,
@@ -134,13 +144,23 @@ Machine: Ryzen 9 7845HX, 12 cores / 24 threads, 31 GB RAM.
   over 1.9·10⁹ F-sets, streamed: 47.6 GB instead of 57.4, 1.5 h); {1,4,7,9,26,45} at kh = 1 (3.0·10¹¹ states,
   streamed: 33.1 GB instead of 60.7, 4.7 h). All three are exactly 394, attained by the stored annealing
   inputs, so N = 46 has seven optimal tables and its tie list is complete.
+* **N = 47,** entirely on the i9-9900 (7.2 h wall-clock): one branch-and-bound round at T₀ = 407 (58 min,
+  6.7M nodes, 1.1M sequences excluded by inputs) left 27 sequences, none with an exact value. Luby-restart
+  annealing targeted at 408 (up to 48 Luby restarts on a 4M-move base length, 36 min in all at idle priority alongside the
+  DP) gave 19 of them an input of 408–410 and the other 7 one of 407. {1,4,7,9,26,46}, whose best input stayed at
+  405 after 2 h of such attacks, was certified at kh = 2 with streaming and compact offsets (§1.4):
+  2.98·10¹¹ states over 9.3·10⁹ F-sets, 46 GB, 6.2 h (37 min of setup, about 60 s per level of F-set
+  scanning, 8 min of disk I/O). It is exactly 405, so it is the only optimal table; the 26 others are excluded
+  by their stored inputs (`results/attack47.txt`, `strong.json`). A re-run of the search at 405 is not needed,
+  since the run at 407 can only have eliminated sequences with an input above 407.
 * **N = 45:** 1.6 h wall-clock (about 19 core-hours), peak 8.6 GB.
   The driver run took 4,102 s: two branch-and-bound rounds (final round 17 min, 2.9M nodes, 445K sequences
   excluded by inputs) plus the DPs for {1,4,9,11,21} (2.5·10¹⁰ states, 5.1 GB, 11 min) and {1,4,9,11,43}
   (2.3·10⁸ states, 32 s). Then {1,4,9,11,21,44} was certified as the second tie (4.2·10¹⁰ states, 8.6 GB,
   27 min), and {1,4,9,11,21,43,44} was excluded by an input of cost 382.
 * **Throughput:** 5.9–6.7·10⁻⁷ thread-seconds per state (three layered runs at N = 45–46; 7.1–9.6·10⁻⁷ on
-  the i9-9900's 16 hardware threads for the last three ties). Peak RAM is about 1 byte per state of the two
+  the i9-9900's 16 hardware threads for the last three ties, 1.2·10⁻⁶ for {1,4,7,9,26,46} at N = 47 with its
+  compact-offset lookups and per-level F-set scans). Peak RAM is about 1 byte per state of the two
   largest adjacent levels, 15–20% of all states (about half that when streamed).
 * **N = 64, same method** (state counts and RAM from the planner, `shellwc size` / `lay`):
 

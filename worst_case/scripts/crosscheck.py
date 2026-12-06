@@ -1,4 +1,4 @@
-"""Cross-check every recorded worst-case value for N <= 46 across the result files.
+"""Cross-check every recorded worst-case value for N <= 47 across the result files.
 
   python scripts/crosscheck.py [-v]
 
@@ -21,7 +21,7 @@ RES = os.path.join(ROOT, "results")
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from verify import comparisons   # independent pure-Python Shellsort
 
-NMAX = 46
+NMAX = 47
 
 
 def J(f):

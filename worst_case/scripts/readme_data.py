@@ -88,8 +88,8 @@ README_AVGSEQ_AVG = {
 
 # Best-average sequences supplied by the README author outside the README table (no worst case or average given).
 # N = 512: the README's best-average {1,4,10,23,57,189,484} with 483 in place of 484, which more samples showed to
-# have the slightly lower average (the README author, 2026-11-03)
-USER_AVGSEQ = {46: [1, 4, 13, 41], 512: [1, 4, 10, 23, 57, 189, 483]}
+# have the slightly lower average (the README author, 2026-11-03); N = 47: {1,4,13,41} again (2026-12-06)
+USER_AVGSEQ = {46: [1, 4, 13, 41], 47: [1, 4, 13, 41], 512: [1, 4, 10, 23, 57, 189, 483]}
 
 # Tied alternates (README "Alternate Sequences With Best Known Worst-Case")
 README_ALTS = {

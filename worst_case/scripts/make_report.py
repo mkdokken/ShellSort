@@ -113,8 +113,8 @@ def large_rows():
 
 
 def avgopt_data():
-    """The README's average-optimal sequences (plus the one its author supplied for N = 46): README worst case vs
-    this work's (exact for N <= 46, else a lower bound), and the worst-case price of optimising the average (vs W*,
+    """The README's average-optimal sequences (plus those its author supplied for N = 46, 47 and 512): README worst
+    case vs this work's (exact for N <= 47, else a lower bound), and the worst-case price of optimising the average (vs W*,
     or for N >= 64 vs the lowest bound after long attack)"""
     db, summ, LB = J("avgopt.json", {}), J("summary.json", {}), all_lbs()
     rows = []
@@ -148,10 +148,11 @@ def avgopt_finding(rows):
            f"{sum(r['delta'] == 0 for r in exr)} of {len(exr)} sizes N ≤ 45")
     txt += ("; the listed value is too low at " + ", ".join(f"N = {r['n']} ({r['readme']} → {r['W']})" for r in low)
             if low else "") + "."
-    for r in ex:
-        if r["readme"] is None:
-            txt += (f" At N = {r['n']} (not in the original README table) the README author's average-optimal {fs(r['seq'])} "
-                    f"has exact worst case {r['W']}, against W* = {r['wstar']}.")
+    unl = [r for r in ex if r["readme"] is None]
+    if unl:
+        txt += (" At the sizes not in the original README table, the README author's average-optimal sequences have "
+                "exact worst case " + " and ".join(f"{r['W']} at N = {r['n']} ({fs(r['seq'])}, W* = {r['wstar']})"
+                                                   for r in unl) + ".")
     if lb:
         imp = [r for r in lb if r["delta"] > 0]
         same = [r for r in lb if r["delta"] == 0]
@@ -343,7 +344,7 @@ def main():
             tail += (f" {' and '.join(fs(t) for t in ruled)} {'were' if len(ruled) > 1 else 'was'} certified with front pair "
                      f"rules (METHODS §1.3), a DP on the state space of the sequence without its leading pair passes; "
                      f"targeted annealing alone had stalled at {W} for them.")
-        if late:
+        if late and n <= 46:
             streamed = [r for r in late if "streamed to disk" in r["certified"]]
             names = [fs(r["seq"]) for r in late]
             tail += (f" {', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else names[0]} "
@@ -352,6 +353,12 @@ def main():
                      + (f"; {len(streamed)} of them with the level being computed streamed to disk" if streamed else "")
                      + ", METHODS §1.4 and §1.7), each with a re-simulated input attaining "
                      + f"{W}.")
+        elif late:      # N >= 47: search and certification both on the 64 GB machine
+            names = [fs(r["seq"]) for r in late]
+            tail += (f" {', '.join(names[:-1]) + ' and ' + names[-1] if len(names) > 1 else names[0]} "
+                     f"{'were' if len(late) > 1 else 'was'} certified by the general layered DP with the level being "
+                     f"computed streamed to disk and compact F-set offsets (METHODS §1.4 and §1.7), with a re-simulated "
+                     f"input attaining {W}.")
         if killed:
             tail += (f" {len(killed)}{' other' if late else ''} candidate{'s' if len(killed) > 1 else ''} too large for "
                      f"the exact DP here ("
@@ -367,8 +374,10 @@ def main():
                      + f", but they could not be checked for equality (the exact DP needs more than this machine's "
                        f"31 GB); all have higher averages, so the choice is unaffected. N = 45 is therefore the largest "
                        f"size with a complete, certified tie list.")
-        elif killed or late:
+        elif (killed or late) and n == last:
             tail += f" The tie list is therefore complete: N = {n} is the largest size with a complete, certified tie list."
+        elif killed or late:
+            tail += " The tie list is therefore complete."
         A(f"* **Beyond the original README (N = {n}).** W*({n}) = {W} {'(proved)' if proven else '(upper bound)'}, attained by "
           + ", ".join(fs(t) for t in opt) + f"; best by average: {fs(opt[0])} ("
           + (f"{bavg:.2f}, sampled" if akind == "sampled" else f"{bavg:.3f}, exact") + ")." + tail)
@@ -428,7 +437,8 @@ def main():
     A("## 2. Large N (certified lower bounds)")
     A("")
     A("Exact DP needs 10¹³–10¹⁷ states per sequence at N = 64 (1.5 TB to ≈ 14 PB of memory, against 11 GB and 2.3 h "
-      "for the N = 46 search and at most 48 GB and 4.7 h for any one of its certifications; METHODS §1.7), so here "
+      "for the N = 46 search, at most 48 GB and 4.7 h for any one of its certifications, and 46 GB and 6.2 h for the "
+      "single N = 47 certification; METHODS §1.7), so here "
       "every value is attained by a concrete input (re-simulated); a "
       "sequence's true worst case can only be higher. The search is a prefix-transfer beam (complete candidate sequences = "
       "this work's best sequences from the previous size, truncated by ≤ 2 gaps, plus up to 3 jointly chosen new gaps; "
@@ -475,10 +485,11 @@ def main():
         A("")
         A("The original README also lists, for each N, the sequence with the lowest *average* and that sequence's worst "
           "case, found by hill-climbing (explicitly lower bounds for N ≥ 91). These worst cases are recomputed here: "
-          "exactly by the same DP wherever it fits in 12 GB (every N ≤ 46), otherwise by annealing, which gives lower "
+          "exactly by the same DP wherever it fits in 12 GB (every N ≤ 47), otherwise by annealing, which gives lower "
           "bounds. For N ≥ 64 each sequence received as many annealing moves per thread as the best worst-case sequence "
-          "of its size, in runs of the same kinds (`docs/CAMPAIGN_AVG.md`). N = 46 is not in the original README table; "
-          "its average-optimal sequence {1,4,13,41} was supplied by the README author, and its average was sampled here. "
+          "of its size, in runs of the same kinds (`docs/CAMPAIGN_AVG.md`). N = 46 and 47 are not in the original README "
+          "table; their average-optimal sequence, {1,4,13,41} at both sizes, was supplied by the README author, and its "
+          "averages were sampled here. "
           "At N = 512 the original README names {1,4,10,23,57,189,484} as the best average, without a worst case; its "
           "author has since found with more samples that {1,4,10,23,57,189,483} is slightly better, so only that "
           "sequence is attacked (the README now lists it). Every value is "
@@ -489,7 +500,7 @@ def main():
         A("")
         A(avgopt_finding(arows))
         A("")
-        A("N = 45 and 46 needed the 16-bit layered DP (METHODS §1.4). For N ≥ 64 the attacks were matched to the best "
+        A("N = 45, 46 and 47 needed the 16-bit layered DP (METHODS §1.4). For N ≥ 64 the attacks were matched to the best "
           "worst-case sequence of each size, from 3.8G moves per thread at N = 64 to 17.6G at N = 181. At N = 64 and 91 no "
           "run ever exceeded the README value: parallel tempering, Luby restarts and fixed restarts reach 723 and 1244 but "
           "never more, after 3.8G and 15.0G moves per thread in all. That makes both plausible true worst cases, though not "
@@ -526,7 +537,9 @@ def main():
       "not help the final pass; it pays in the 4-pass, where distances 21, 32 = 11 + 21 and 42 become pre-sorted "
       "(potentially inverted chain pairs 191 → 178 at N = 45). **N = 46: both cores tie again**: {1,4,7,9,26}, "
       "{1,4,7,9,26,41} and {1,4,7,9,26,45} reach the same 394 as the four {1,4,9,11,21,…} optima (26 = 2·4 + 2·9 "
-      "lies inside ⟨4,7,9⟩).")
+      "lies inside ⟨4,7,9⟩). **N = 47: a single optimum**, {1,4,7,9,26,46} with 405: the pair pass 46 costs one "
+      "comparison but lowers the worst case by at least 2 ({1,4,7,9,26} reaches 407), and every {1,4,9,11,21,…} table "
+      "reaches at least 407.")
     A("* **Gaps interact sharply.** At N = 36, moving the gap 19 of the optimum {1,4,7,9,19,34} by ±1 costs +10 / +13 "
       "comparisons, while deleting it costs +2. Single-gap local search sees a landscape of isolated spikes; the method "
       "therefore only ever evaluates complete sequences and prunes whole families.")

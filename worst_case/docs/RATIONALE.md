@@ -1,6 +1,6 @@
 # Why these sequences are optimal: structure of worst-case-optimal gap sequences
 
-The certified results (N = 6 … 46) show three regimes. The explanations below are backed by exact
+The certified results (N = 6 … 47) show three regimes. The explanations below are backed by exact
 computations (per-pass anatomy of the certified worst-case inputs, `results/anatomy.md`; exact core
 comparisons, `results/core_crossover.txt`).
 
@@ -41,7 +41,7 @@ and {1,3,7,8,21}.
   positive: at N = 25, 27, 30, 33, 34, 35, 37 (gaps 24, 26, 29, 32, 33, 33, 35), and two of them
   ({19, 34}) at N = 36.
 
-## 4. Transition 38 ≤ N ≤ 42, then the {1,4,9,11} core (43 ≤ N ≤ 45), both again at N = 46
+## 4. Transition 38 ≤ N ≤ 42, then the {1,4,9,11} core (43 ≤ N ≤ 45), both again at N = 46, {1,4,7,9} alone at N = 47
 
 Between N = 38 and 42 both cores appear among the optima: {1,4,9,11,21,35} and {1,4,7,9,19} tie at 38,
 {1,4,9,11,21,38} wins at 39, {1,4,7,9,28} at 40, and at 41 and 42 sequences of both families tie
@@ -50,6 +50,11 @@ is optimal. At N = 46 the two families tie again: {1,4,7,9,26}, {1,4,7,9,26,41} 
 394, the same as {1,4,9,11,21}, {1,4,9,11,21,44}, {1,4,9,11,21,45} and {1,4,9,11,21,44,45}, and
 {1,4,9,11,21} keeps the lowest average (277.86 against 277.97 for {1,4,7,9,26}, the sequence that is optimal
 at N = 27). Its extra gap 26 = 2·4 + 2·9 lies inside ⟨4,7,9⟩, as 21 lies inside ⟨4,9⟩ (below).
+At N = 47 the {4,7,9} family wins alone: {1,4,7,9,26,46} costs 405 and is the only optimal table. Its pair
+pass 46 compares just positions 0 and 46, so it costs one comparison, yet {1,4,7,9,26} without it reaches at
+least 407, and so does every {1,4,9,11,21,…} sequence (exact values not computed; inputs in `strong.json`).
+On the certified worst input of {1,4,7,9,26,46} the passes cost 1 + 21 + 90 + 79 + 82 + 132 (gaps 46, 26, 9, 7,
+4, 1; `results/anatomy.md`).
 Exact worst cases of the bare cores (no extra gaps):
 
 | N | {1,4,7,9} | {1,4,9,11} |
@@ -95,8 +100,8 @@ certified witnesses, and (at large N) re-optimises the top gaps jointly.
 ## 6. Average versus worst case
 
 The README also lists the sequence with the lowest *average* for every N, with its worst case. All 40
-of those worst cases for N ≤ 45 are reproduced exactly here (`scripts/avgopt.py`), and for N = 46 the
-README author supplied the average-optimal sequence {1,4,13,41}, whose exact worst case is 494. So the
+of those worst cases for N ≤ 45 are reproduced exactly here (`scripts/avgopt.py`), and for N = 46 and 47 the
+README author supplied the average-optimal sequence {1,4,13,41}, whose exact worst cases are 494 and 511. So the
 trade-off between the two goals can be read off exact values. The two optima coincide only at N = 6 and
 10, and the trade-off is asymmetric:
 
@@ -106,7 +111,9 @@ trade-off between the two goals can be read off exact values. The two optima coi
   concentrates there. At N = 43, {1,4,13,37} costs 451 (W* = 356), and 233 of them, 52%, fall in the final
   pass, against 40% (143 of 356) for the worst-case optimum. At N = 45 the average optimum switches to
   {1,4,9,33}, and its worst case drops to 433, only 14% above W*. At N = 46 it is {1,4,13,41} again
-  (average ≈ 254.76, sampled), and the worst case returns to 494, 25% above W* = 394.
+  (average ≈ 254.76, sampled), and the worst case returns to 494, 25% above W* = 394. At N = 47, still
+  {1,4,13,41} (average ≈ 262.34), it is 511, 26% above W* = 405: 253 of the 511 comparisons (50%) fall in the
+  final pass, against 132 of 405 (33%) for {1,4,7,9,26,46}.
 * **For N ≥ 64 the price stays as high.** Only lower bounds exist there, but with equal annealing effort on both
   sides (`docs/CAMPAIGN_AVG.md`) the average-optimal sequences stay 15% (N = 64) to 33% (N = 256) above the best
   worst-case sequences, and 28% at N = 181, 362 and 512.

@@ -1,6 +1,6 @@
-# How the exhaustive search reaches N = 46
+# How the exhaustive search reaches N = 47
 
-This note explains, without code, how the worst-case table was proved exhaustively for N = 6 … 46 (optimum and
+This note explains, without code, how the worst-case table was proved exhaustively for N = 6 … 47 (optimum and
 every tie). The full technical description is in [METHODS.md](METHODS.md); the
 programs are `src/seqsearch.c` (search over gap tables), `src/exact.h`, `src/exact2.h` and `src/layered.h`
 (exact worst case of one table), driven by `scripts/run_search.py`.
@@ -91,6 +91,13 @@ When even two levels do not fit, the level being computed can be streamed to dis
 and read back once it is complete, so only one level is in memory. That is how {1,4,7,9,26,45} at N = 46 ran in
 33 GB instead of 61 GB.
 
+Absorbed pair passes bring one more cost. The DP keeps, for every combination of tracked pairs (an "F-set"), where
+that combination's states start in a level, which used to take 17 bytes per F-set. The N = 47 winner
+{1,4,7,9,26,46} has 9.3·10⁹ F-sets, so these offsets alone would need 158 GB. They are now stored once per block
+of 32 F-sets and completed at lookup from a one-byte level per F-set: 1.5 bytes per F-set, 14 GB in all. With
+the level being computed streamed to disk, that certification ran in 46 GB (6.2 hours on 16 threads, 3.0·10¹⁰
+states in the largest level).
+
 ## 2. The best table: eliminating whole families
 
 ### 2.1 The family lemma
@@ -169,9 +176,12 @@ From `results/summary.json` (final search round at each size):
 | 40 | 2.7·10¹¹ | 829,261 | 706,207 | 123,047 | 3 | 294 s |
 | 45 | 8.8·10¹² | 2,915,067 | 2,469,804 | 445,248 | 2 | 1,046 s |
 | 46 | 1.8·10¹³ | 4,474,424 | 3,743,222 | 731,186 | 0 | 1,858 s |
+| 47 | 3.5·10¹³ | 6,669,654 | 5,564,045 | 1,105,580 | 2 | 3,504 s* |
+
+\* N = 47: one round at T₀ = 407, two above the optimum, on 16 threads (Core i9-9900); the rows above ran on 24.
 
 At N = 23 the search handles 8,344 nodes instead of 2.1 million tables. At N = 46 it handles 4.5 million
-instead of 17.6 trillion. Tables whose exact DP is too large to run inside the search go to a separate
+instead of 17.6 trillion, and at N = 47 6.7 million instead of 35 trillion. Tables whose exact DP is too large to run inside the search go to a separate
 certification step: large-memory DPs, or targeted searches for an input above the optimum
 (`scripts/run_search.py`, `scripts/manual_cert.py`). Search times are not monotone in N: at N = 25–31 several
 hundred exact DPs run inside the search itself.
@@ -182,6 +192,11 @@ hundred exact DPs run inside the search itself.
   Three possible ties — {1,4,7,9,26}, {1,4,7,9,26,41} and {1,4,7,9,26,45} — were therefore certified
   afterwards on a 64 GB machine, two of them with the level being computed streamed to disk (33–48 GB,
   9.9 hours for all three). All three are 394, so N = 46 has seven optimal tables.
+* N = 47 ran entirely on the 64 GB machine. The search, run once at T₀ = 407, left 27 tables. Targeted annealing
+  found an input costing 407 or more for 26 of them (all stored and re-simulated), and the exact DP of the last,
+  {1,4,7,9,26,46}, gives 405 (§1.4). So N = 47 has a single optimal table. The re-run at T₀ = 405 that
+  `scripts/run_search.py` would have done is not needed: the run at 407 only eliminated tables with an input
+  costing more than 407, so every table with worst case ≤ 405 is among the 27.
 * At N = 64 even the best tables need 10¹³–10¹⁷ DP states (1.5 TB to 14 PB of memory).
 * The family bound also weakens at N = 64: families built from small gaps, such as {1,3,…} or {1,4,5,…}, stay
   open for hours.
@@ -192,11 +207,12 @@ hundred exact DPs run inside the search itself.
   random tables up to N = 12 and with spot checks at N = 13. The faster DP variants were checked against the
   plain DP (METHODS §1.6).
 * **Every optimum has a stored input that attains it.** These inputs are re-simulated by a separate
-  pure-Python Shellsort (`scripts/verify.py`: 850 stored inputs across all sizes, no contradictions).
+  pure-Python Shellsort (`scripts/verify.py`: 904 stored inputs across all sizes, no contradictions).
 * **The eliminating inputs are not saved.** They are found during the search and used immediately, so
   there is no certificate file to replay. To re-check the result, re-run the search: minutes up to N = 40,
   and 1.6–2.3 hours with up to 11 GB of memory at N = 45–46, plus about 10 hours with up to 48 GB for the
-  last three N = 46 certifications. The search could be extended to write such a
+  last three N = 46 certifications, and about 7.2 hours with up to 46 GB for N = 47 on 16 threads. The
+  search could be extended to write such a
   certificate, with one record per tree node: about 8,300 records at N = 23, instead of the 2.1 million rows
   needed when every table is listed.
 * **The DP tables themselves are not stored** (tens of GB each). The maxima are as trustworthy as the DP
@@ -236,6 +252,14 @@ bin\shellwc_big.exe lay 46 1,4,7,9,26 100000000000                       # 45 GB
 powershell -File scripts\run46_stream.ps1                                # {1,4,7,9,26,41} and {1,4,7,9,26,45}, streamed
 ```
 
+N = 47 (search, then the streamed certification of its winner; `results/attack47.txt` and `strong.json` hold the
+inputs that exclude the other 26 survivors):
+
+```
+powershell -File scripts\run47.ps1                                       # bb_N47.txt, 58 min on 16 threads
+powershell -File scripts\run47_cert.ps1 -Seqs '1,4,7,9,26,46'            # 405, 46 GB, 6.2 h
+```
+
 | N | wall-clock per size (24 threads) |
 |---|---|
 | ≤ 35 | seconds to a few minutes |
@@ -243,6 +267,7 @@ powershell -File scripts\run46_stream.ps1                                # {1,4,
 | 41–44 | 35–82 min |
 | 45 | 1.6 h (about 19 core-hours), peak memory 8.6 GB |
 | 46 | 2.3 h (about 28 core-hours), peak memory 11 GB, plus 11–12 min for each front-pair-rules certification, plus 9.9 h on 16 threads (Core i9-9900, 64 GB) for the last three ties, peak 48 GB |
+| 47 | 7.2 h on 16 threads (Core i9-9900, 64 GB): search 58 min, certification 6.2 h, peak 46 GB |
 
 Every DP in `bin\shellwc.exe` refuses to use more than 12 GB; `bin\shellwc_big.exe` raises the layered DP's cap
 to 200 GB.

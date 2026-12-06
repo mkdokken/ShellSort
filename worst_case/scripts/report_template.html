@@ -115,6 +115,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       <li><b>38 ≤ N ≤ 42:</b> a transition in which both cores appear among the optima.</li>
       <li><b>43 ≤ N ≤ 45:</b> the core {1,4,9,11} with 21. The {4,7,9} core keeps the last pass cheaper, but its decoupled 9-pass grows too expensive; the bare {4,9,11} core overtakes it at N ≈ 40.</li>
       <li><b>N = 46:</b> both cores tie again. {1,4,7,9,26}, {1,4,7,9,26,41} and {1,4,7,9,26,45} reach the same optimum, 394, as the four {1,4,9,11,21,…} sequences.</li>
+      <li><b>N = 47:</b> a single optimum, {1,4,7,9,26,46} with 405. Its gap 46 costs one comparison but lowers the worst case by at least 2 ({1,4,7,9,26} reaches 407), and every {1,4,9,11,21,…} sequence reaches at least 407.</li>
     </ul>
     <div class="cols">
       <div>
@@ -157,7 +158,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   <section>
     <h2>Worst case of the average-optimal sequences</h2>
-    <p>The original README also lists, for each N, the sequence with the lowest <i>average</i> and that sequence's worst case. N = 46 is not in the original README table; its average-optimal sequence {1,4,13,41} was supplied by the README author. At N = 512 the original README names {1,4,10,23,57,189,484} as the best average, without a worst case; its author has since found with more samples that {1,4,10,23,57,189,483} is slightly better, and that sequence is used here (the README now lists it). The worst cases were checked here: exactly by the same dynamic program wherever it fits in 12 GB (every N ≤ 46), and otherwise by annealing searches for worse inputs, which only give lower bounds. For N ≥ 64 each of these sequences got as many annealing moves as the best worst-case sequence of its size, so the two bounds rest on the same effort. Every value is attained by a stored input that is re-simulated.</p>
+    <p>The original README also lists, for each N, the sequence with the lowest <i>average</i> and that sequence's worst case. N = 46 and 47 are not in the original README table; their average-optimal sequence, {1,4,13,41} at both sizes, was supplied by the README author. At N = 512 the original README names {1,4,10,23,57,189,484} as the best average, without a worst case; its author has since found with more samples that {1,4,10,23,57,189,483} is slightly better, and that sequence is used here (the README now lists it). The worst cases were checked here: exactly by the same dynamic program wherever it fits in 12 GB (every N ≤ 47), and otherwise by annealing searches for worse inputs, which only give lower bounds. For N ≥ 64 each of these sequences got as many annealing moves as the best worst-case sequence of its size, so the two bounds rest on the same effort. Every value is attained by a stored input that is re-simulated.</p>
     {{AVGOPT_CHART}}
     {{AVGOPT_TABLE}}
   </section>

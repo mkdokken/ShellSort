@@ -134,7 +134,7 @@ the same effort.
   +28.1% at 181, +32.6% at 256, +27.8% at 362 and +28.2% at 512. Before this campaign, when the average-optimal
   sequences had had 9–70% of the effort (none at N = 512), the same comparison read +14.6, +19.0, +21.4, +28.0,
   +31.4 and +26.5% for N = 64 … 362. Matching the effort widened the gap by about one percentage point at N = 256
-  and 362 and by at most 0.1 elsewhere. For N ≤ 46, where both values are exact, the price is 0–27% (REPORT §3).
+  and 362 and by at most 0.1 elsewhere. For N ≤ 47, where both values are exact, the price is 0–27% (REPORT §3).
 * **Equal moves, not equal seconds.** Per move the average-optimal sequences ran 1.9–2.7× slower than the best
   worst-case sequences at N = 91, 181, 256, 362 and 512, 1.1× slower at N = 128 and 6% faster at N = 64. The best
   worst-case sequences made 2.5, 3.7, 2.6, 1.6, 1.6, 0.66 and 0.42M moves per second per thread in their

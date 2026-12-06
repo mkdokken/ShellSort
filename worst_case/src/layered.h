@@ -8,7 +8,7 @@
  * Ranking inside a level: chains are split into groups A and B (mixed radix idx_A, idx_B).  A level is
  * a concatenation of blocks (F, s = L - |F|); inside a block, states with sum(c') = s are ordered by idx_B
  * and then by the position of idx_A among A-vectors of the same digit sum:
- *        rank = offL[F] + offB[s][idx_B] + posA[idx_A]          (all O(1) table lookups)
+ *        rank = offL[F] + offB[s][idx_B] + posA[idx_A]          (table lookups; offL: see layoff_t)
  * Levels are processed from n-1 down to 0 in parallel (OpenMP over (F, idx_B) work items).
  * No witness is reconstructed (the matching lower bound comes from a concrete input found separately).
  */
@@ -85,15 +85,76 @@ static double lay_mem_states(double maxpair, double maxsingle) {
     return maxsingle + ch;
 }
 
+/* Offset of each F-set's block within a level (offL[F] above).  Full mode: one uint64_t per F-set and level
+   (two levels: 16 bytes per F-set).  Compact mode, for many F-sets: one uint64_t per LAY_OFF_BLK consecutive
+   F-sets, and the offset of an F-set inside its group is summed from levF (at most LAY_OFF_BLK - 1 table
+   lookups in one cache line): 2 * 8 / 32 = 0.5 bytes per F-set for both levels.  The offsets are identical;
+   compact mode is chosen when D > LAY_COMPACT_MIN (environment LAY_COMPACT=0/1 overrides). */
+#ifndef LAY_OFF_BLK_LOG
+#define LAY_OFF_BLK_LOG 5
+#endif
+#define LAY_OFF_BLK (1LL << LAY_OFF_BLK_LOG)
+#ifndef LAY_COMPACT_MIN
+#define LAY_COMPACT_MIN (1LL << 27)
+#endif
+typedef struct {
+    int compact;
+    long long D;
+    const uint8_t *levF;
+    uint64_t *v;          /* full: v[F]; compact: v[F >> LAY_OFF_BLK_LOG] = offset of the first F-set of the group */
+    uint64_t bs[256];     /* bs[|F|] = states of one F-set block at this level (bsize[L - |F|], 0 if out of range) */
+} layoff_t;
+
+static int lay_compact_mode(long long D) {
+    const char *e = getenv("LAY_COMPACT");
+    if (e && *e) return atoi(e) != 0;
+    return D > LAY_COMPACT_MIN;
+}
+
+static double lay_off_bytes_per_fset(long long D) {   /* levF + offsets of two levels */
+    return lay_compact_mode(D) ? 1.0 + 16.0 / (double)LAY_OFF_BLK : 17.0;
+}
+
+static int layoff_alloc(layoff_t *o, long long D, const uint8_t *levF) {
+    o->compact = lay_compact_mode(D); o->D = D; o->levF = levF;
+    size_t cnt = o->compact ? (size_t)(D >> LAY_OFF_BLK_LOG) + 1 : (size_t)D;
+    o->v = (uint64_t *)malloc(sizeof(uint64_t) * cnt);
+    return o->v != NULL;
+}
+
+/* offsets of level L (prefix sums of the F-set block sizes in F-rank order) */
+static void layoff_build(layoff_t *o, int L, const uint64_t *bsize, int smax) {
+    for (int lev = 0; lev < 256; lev++) { int sm = L - lev; o->bs[lev] = (sm >= 0 && sm <= smax) ? bsize[sm] : 0; }
+    uint64_t acc = 0;
+    const uint8_t *lv = o->levF;
+    if (o->compact) {
+        for (long long fr = 0; fr < o->D; fr++) {
+            if (!(fr & (LAY_OFF_BLK - 1))) o->v[fr >> LAY_OFF_BLK_LOG] = acc;
+            acc += o->bs[lv[fr]];
+        }
+    } else {
+        for (long long fr = 0; fr < o->D; fr++) { o->v[fr] = acc; acc += o->bs[lv[fr]]; }
+    }
+}
+
+static inline uint64_t layoff_get(const layoff_t *o, long long fr) {
+    if (!o->compact) return o->v[fr];
+    long long b0 = fr & ~(LAY_OFF_BLK - 1);
+    uint64_t v = o->v[fr >> LAY_OFF_BLK_LOG];
+    const uint8_t *lv = o->levF + b0;
+    for (int j = 0, e = (int)(fr - b0); j < e; j++) v += o->bs[lv[j]];
+    return v;
+}
+
 /* rank (within level L) of the first state of work item u = (fr, ib); lsizeL for u = D*sizeB.
    Non-decreasing in u: the level is laid out in work-item order. */
-static inline uint64_t lay_rstart(long long u, long long D, long long sizeB, const uint64_t *offL,
+static inline uint64_t lay_rstart(long long u, long long D, long long sizeB, const layoff_t *offL,
                                   const uint8_t *levF, const uint64_t *offB, int L, int smax, uint64_t lsizeL) {
     if (u >= D * sizeB) return lsizeL;
     long long fr = u / sizeB, ib = u % sizeB;
     int sm = L - levF[fr];
-    if (sm < 0 || sm > smax) return offL[fr];
-    return offL[fr] + offB[(size_t)sm * sizeB + ib];
+    if (sm < 0 || sm > smax) return layoff_get(offL, fr);
+    return layoff_get(offL, fr) + offB[(size_t)sm * sizeB + ib];
 }
 
 /* Memory plan for a given kh: bytes needed by the layered DP (two f levels, per-F offset tables,
@@ -122,7 +183,7 @@ static double lay_plan_bytes(const seq_t *s, int kh, double *maxpair_out) {
     for (int L = 0; L <= n; L++) if (lsize[L] > maxsingle) maxsingle = lsize[L];
     double D = (double)c->D;
     double mem = lay_mem_states(maxpair, maxsingle);
-    double bytes = mem * sizeof(LAY_CELL) + D * 17 + 2e8;   /* f levels + offL/offL1/levF + tables & slack */
+    double bytes = mem * sizeof(LAY_CELL) + D * lay_off_bytes_per_fset(c->D) + 2e8;   /* f levels + offL/offL1/levF + tables & slack */
     if (maxpair_out) *maxpair_out = mem;
     x2_free(c); free(c);
     return bytes;
@@ -227,17 +288,23 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
         for (int ci = 0; ci < c->nc; ci++) { int r = (int)(x % c->cnd[ci]); x /= c->cnd[ci]; pc += __builtin_popcount(c->cmask[ci][r]); }
         levF[fr] = (uint8_t)pc; if (pc > maxF) maxF = pc;
     }
-    uint64_t *offL = (uint64_t *)malloc(sizeof(uint64_t) * D), *offL1 = (uint64_t *)malloc(sizeof(uint64_t) * D);
-    /* level sizes */
+    layoff_t offLs, offL1s, *offL = &offLs, *offL1 = &offL1s;
+    if (!layoff_alloc(offL, D, levF) || !layoff_alloc(offL1, D, levF)) { fprintf(stderr, "alloc failed (F offsets)\n"); return -1; }
+    /* level sizes: lsize[L] = sum over |F| of #F-sets(|F|) * bsize[L - |F|] */
     uint64_t lsize[130] = {0}, maxpair = 0;
-    for (int L = 0; L <= n; L++) {
-        for (long long fr = 0; fr < D; fr++) { int sm = L - levF[fr]; if (sm >= 0 && sm <= smax) lsize[L] += bsize[sm]; }
+    {
+        uint64_t cntF[256] = {0};
+        for (long long fr = 0; fr < D; fr++) cntF[levF[fr]]++;
+        for (int L = 0; L <= n; L++)
+            for (int lev = 0; lev < 256; lev++) { int sm = L - lev; if (cntF[lev] && sm >= 0 && sm <= smax) lsize[L] += cntF[lev] * bsize[sm]; }
     }
     for (int L = 0; L < n; L++) if (lsize[L] + lsize[L + 1] > maxpair) maxpair = lsize[L] + lsize[L + 1];
     uint64_t maxsingle = 0;
     for (int L = 0; L <= n; L++) if (lsize[L] > maxsingle) maxsingle = lsize[L];
     if (verbose) fprintf(stderr, "layered: kh=%d D=%lld sizeA=%lld sizeB=%lld smax=%d max two-level states=%llu (%.2f GB)\n",
                          kh, D, sizeA, sizeB, smax, (unsigned long long)maxpair, maxpair * 2.0 / 1e9);
+    if (verbose) fprintf(stderr, "layered: F-set offsets %s: %.2f GB\n", offL->compact ? "compact" : "full",
+                         D * lay_off_bytes_per_fset(D) / 1e9);
     const char *sdir = lay_stream_dir();
     uint64_t chunk = LAY_STREAM_CHUNK < maxsingle ? LAY_STREAM_CHUNK : maxsingle;
     if (chunk < (uint64_t)sizeA) chunk = (uint64_t)sizeA;   /* one work item always fits a chunk */
@@ -266,13 +333,12 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
         fwrite(fL1, sizeof(LAY_CELL), 1, fo); fclose(fo);
     }
     /* offsets for level n */
-    { uint64_t acc = 0; for (long long fr = 0; fr < D; fr++) { offL1[fr] = acc; int sm = n - levF[fr]; if (sm >= 0 && sm <= smax) acc += bsize[sm]; } }
+    layoff_build(offL1, n, bsize, smax);
     double t0 = omp_get_wtime();
     char sname[1024];
     double tio = 0;
     for (int L = n - 1; L >= 0; L--) {
-        uint64_t acc = 0;
-        for (long long fr = 0; fr < D; fr++) { offL[fr] = acc; int sm = L - levF[fr]; if (sm >= 0 && sm <= smax) acc += bsize[sm]; }
+        layoff_build(offL, L, bsize, smax);
         LAY_CELL *fL = NULL;
         FILE *fs = NULL;
         if (!sdir) {
@@ -313,7 +379,8 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
                 lmove_t mv[160];
                 uint64_t F = x2_decodeF(c, fr, lr);
                 { long long t = ib; for (int r = a; r < nch; r++) { cp[r] = (int)(t % (c->nfree[r] + 1)); t /= (c->nfree[r] + 1); } }
-                uint64_t base = offL[fr] + offB[(size_t)sm * sizeB + ib];
+                uint64_t base = layoff_get(offL, fr) + offB[(size_t)sm * sizeB + ib];
+                uint64_t own1 = layoff_get(offL1, fr);   /* this F-set's offset at level L+1 */
                 for (long long q = startA[ta]; q < startA[ta + 1]; q++) {
                     long long ia = listA[q];
                     { long long t = ia; for (int r = 0; r < a; r++) { cp[r] = (int)(t % (c->nfree[r] + 1)); t /= (c->nfree[r] + 1); } }
@@ -323,10 +390,10 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
                         uint64_t rk;
                         if (mv[i].type == 0) {
                             int r = mv[i].r;
-                            if (r < a) rk = offL1[fr] + offB[(size_t)(sm + 1) * sizeB + ib] + posA[ia + RA[r]];
-                            else rk = offL1[fr] + offB[(size_t)(sm + 1) * sizeB + ib + RB[r - a]] + posA[ia];
+                            if (r < a) rk = own1 + offB[(size_t)(sm + 1) * sizeB + ib] + posA[ia + RA[r]];
+                            else rk = own1 + offB[(size_t)(sm + 1) * sizeB + ib + RB[r - a]] + posA[ia];
                         } else {
-                            rk = offL1[mv[i].nfr] + offB[(size_t)sm * sizeB + ib] + posA[ia];
+                            rk = layoff_get(offL1, mv[i].nfr) + offB[(size_t)sm * sizeB + ib] + posA[ia];
                         }
                         int v = mv[i].cost + fL1[rk] + fl1;
                         if (v > best) best = v;
@@ -377,14 +444,14 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
             fclose(fo);
         }
         free(fL1); fL1 = fL;
-        uint64_t *tmp = offL1; offL1 = offL; offL = tmp;
+        layoff_t *tmp = offL1; offL1 = offL; offL = tmp;
         if (verbose) {
             if (sdir) fprintf(stderr, "  level %2d: %12llu states  t=%.1fs  (disk i/o so far %.1fs)\n", L, (unsigned long long)lsize[L], omp_get_wtime() - t0, tio);
             else fprintf(stderr, "  level %2d: %12llu states  t=%.1fs\n", L, (unsigned long long)lsize[L], omp_get_wtime() - t0);
         }
         if (overflow) {
             fprintf(stderr, "layered: residual outside 0..%d at level %d -> aborted\n", LAY_CELL_MAX, L);
-            free(fL1); free(offL); free(offL1); free(levF); free(offB); free(sumB); free(listA); free(posA); free(sumA); free(sbuf);
+            free(fL1); free(offL->v); free(offL1->v); free(levF); free(offB); free(sumB); free(listA); free(posA); free(sumA); free(sbuf);
             x2_free(c); free(c);
             return -2;
         }
@@ -398,8 +465,7 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
         int fcur = fL1[0] + flo[0];
         int ok = 1;
         for (int L = 0; L < n && ok; L++) {
-            uint64_t acc = 0;              /* offsets of level L+1 */
-            for (long long q = 0; q < D; q++) { offL1[q] = acc; int s2 = L + 1 - levF[q]; if (s2 >= 0 && s2 <= smax) acc += bsize[s2]; }
+            layoff_build(offL1, L + 1, bsize, smax);   /* offsets of level L+1 */
             snprintf(fname, sizeof fname, "%s/lev_%d.bin", dumpdir, L + 1);
             FILE *fi = fopen(fname, "rb");
             if (!fi) { ok = 0; break; }
@@ -413,9 +479,9 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
                 uint64_t rk;
                 if (mv[i].type == 0) {
                     int r = mv[i].r;
-                    if (r < a) rk = offL1[fr] + offB[(size_t)(sm + 1) * sizeB + ib] + posA[ia + RA[r]];
-                    else rk = offL1[fr] + offB[(size_t)(sm + 1) * sizeB + ib + RB[r - a]] + posA[ia];
-                } else rk = offL1[mv[i].nfr] + offB[(size_t)sm * sizeB + ib] + posA[ia];
+                    if (r < a) rk = layoff_get(offL1, fr) + offB[(size_t)(sm + 1) * sizeB + ib] + posA[ia + RA[r]];
+                    else rk = layoff_get(offL1, fr) + offB[(size_t)(sm + 1) * sizeB + ib + RB[r - a]] + posA[ia];
+                } else rk = layoff_get(offL1, mv[i].nfr) + offB[(size_t)sm * sizeB + ib] + posA[ia];
                 LAY_CELL byte;
                 _fseeki64(fi, (long long)rk * (long long)sizeof(LAY_CELL), SEEK_SET);
                 if (fread(&byte, sizeof(LAY_CELL), 1, fi) != 1) { ok = 0; break; }
@@ -431,7 +497,7 @@ static long long exact_worst_layered_ex(const seq_t *s, int force_kh, long long 
         }
         if (!ok) { fprintf(stderr, "reconstruction failed\n"); perm_out[0] = -1; }
     }
-    free(fL1); free(offL); free(offL1); free(levF); free(offB); free(sumB); free(listA); free(posA); free(sumA);
+    free(fL1); free(offL->v); free(offL1->v); free(levF); free(offB); free(sumB); free(listA); free(posA); free(sumA);
     x2_free(c); free(c);
     return W;
 }
